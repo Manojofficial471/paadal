@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/models/track.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/widgets/shimmer_box.dart';
 import '../../../library/presentation/widgets/like_button.dart';
@@ -19,7 +20,7 @@ class SearchResultRow extends StatelessWidget {
     this.onTap,
     this.onLongPress,
     this.heroTag,
-    this.trackId,
+    this.favoriteTrack,
   });
 
   final String title;
@@ -32,9 +33,9 @@ class SearchResultRow extends StatelessWidget {
   final String? heroTag;
 
   /// When set, shows a [LikeButton] instead of the chevron — only tracks
-  /// can be saved to Liked Songs, so albums/artists/playlists leave this
-  /// null and keep the plain chevron.
-  final String? trackId;
+  /// can be favorited, so albums/artists/playlists leave this null and
+  /// keep the plain chevron.
+  final Track? favoriteTrack;
 
   static const double _size = 54;
 
@@ -109,8 +110,8 @@ class SearchResultRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (trackId != null)
-                  LikeButton(trackId: trackId!, size: 20)
+                if (favoriteTrack != null)
+                  LikeButton(track: favoriteTrack!, size: 20)
                 else if (onTap != null)
                   Icon(
                     Icons.chevron_right_rounded,

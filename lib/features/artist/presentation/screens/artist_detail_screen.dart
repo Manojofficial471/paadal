@@ -5,9 +5,6 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/error/error_mapper.dart';
 import '../../../../core/router/app_router.dart';
 import '../../../../core/widgets/state_placeholders.dart';
-import '../../../detail/presentation/widgets/track_row.dart';
-import '../../../player/presentation/utils/play_track_action.dart';
-import '../../../player/presentation/utils/track_actions_sheet.dart';
 import '../providers/artist_providers.dart';
 import '../widgets/album_card.dart';
 
@@ -83,40 +80,6 @@ class ArtistDetailScreen extends ConsumerWidget {
                   ),
                 ),
               ),
-              if (detail.topTracks.isNotEmpty) ...[
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-                    child: Text(
-                      'Popular',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-                SliverList.builder(
-                  itemCount:
-                      detail.topTracks.length > 5 ? 5 : detail.topTracks.length,
-                  itemBuilder: (context, index) {
-                    final track = detail.topTracks[index];
-                    return TrackRow(
-                      track: track,
-                      index: index,
-                      onTap: () =>
-                          playTrackWithFeedback(context, ref, track.uri),
-                      onLongPress: () => showTrackActionsSheet(
-                        context,
-                        ref,
-                        uri: track.uri,
-                        title: track.name,
-                      ),
-                    ).animate().fadeIn(
-                          delay: (index * 30).ms,
-                          duration: 220.ms,
-                        );
-                  },
-                ),
-              ],
               if (detail.albums.isNotEmpty) ...[
                 const SliverToBoxAdapter(
                   child: Padding(
@@ -151,10 +114,10 @@ class ArtistDetailScreen extends ConsumerWidget {
                   ),
                 ),
               ],
-              if (detail.topTracks.isEmpty && detail.albums.isEmpty)
+              if (detail.albums.isEmpty)
                 const SliverFillRemaining(
                   child: EmptyState(
-                    message: 'No tracks or albums found for this artist.',
+                    message: 'No albums found for this artist.',
                   ),
                 ),
               const SliverToBoxAdapter(child: SizedBox(height: 32)),

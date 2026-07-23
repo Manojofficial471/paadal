@@ -1,21 +1,37 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:home_widget/home_widget.dart';
 import 'package:palette_generator/palette_generator.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:spotify_sdk/models/image_uri.dart';
 import 'package:spotify_sdk/models/player_state.dart';
+import 'package:spotify_sdk/models/track.dart' as sdk;
 import '../../../../core/models/track.dart';
 import '../../../../core/network/spotify_api_client.dart';
 import '../../../../core/theme/accent_color_provider.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../data/device_repository.dart';
 import '../../data/lyrics_repository.dart';
+import '../../data/notification_audio_handler.dart';
 import '../../data/player_repository.dart';
 import '../../data/queue_repository.dart';
 import '../../domain/lyrics.dart';
 import '../../domain/player_ui_state.dart';
 import '../../domain/spotify_device.dart';
+
+/// Overridden in `main()` with the instance returned by [AudioService.init]
+/// — the handler must exist before [ProviderScope] is built, so it can't be
+/// constructed lazily like a normal provider.
+final paadalAudioHandlerProvider = Provider<PaadalAudioHandler>((ref) {
+  throw UnimplementedError(
+    'paadalAudioHandlerProvider must be overridden in main() with the '
+    'instance from AudioService.init()',
+  );
+});
 
 final playerRepositoryProvider = Provider<PlayerRepository>((ref) {
   return PlayerRepository();
@@ -81,6 +97,12 @@ class PlayerController extends Notifier<PlayerUiState> {
 
   @override
   PlayerUiState build() {
+    final handler = ref.read(paadalAudioHandlerProvider);
+    handler.onPlay = () => ref.read(playerRepositoryProvider).resume();
+    handler.onPause = () => ref.read(playerRepositoryProvider).pause();
+    handler.onSkipNext = skipNext;
+    handler.onSkipPrevious = skipPrevious;
+    handler.onSeek = seek;
     ref.onDispose(() {
       _stateSub?.cancel();
       _ticker?.cancel();
@@ -202,6 +224,7 @@ class PlayerController extends Notifier<PlayerUiState> {
       livePosition: position,
       artwork: state.artwork,
     );
+    _syncNotification();
   }
 
   bool get _isUsable =>
@@ -221,6 +244,7 @@ class PlayerController extends Notifier<PlayerUiState> {
       livePosition: Duration(milliseconds: playerState.playbackPosition),
       artwork: trackChanged ? null : state.artwork,
     );
+    _syncNotification();
 
     if (trackChanged) {
       _currentArtworkUri = track?.imageUri.raw;
@@ -245,6 +269,7 @@ class PlayerController extends Notifier<PlayerUiState> {
         artwork: bytes,
       );
       if (bytes != null) _updateAccentFrom(bytes, imageUri.raw);
+      _syncNotification();
     } catch (_) {
       // Missing artwork isn't worth surfacing as an error state.
     }
@@ -270,6 +295,98 @@ class PlayerController extends Notifier<PlayerUiState> {
       }
     } catch (_) {
       // Keep whatever accent was already showing.
+    }
+  }
+
+  /// Pushes the current track/playback state into the Android media
+  /// notification. `playing: true` lets [audio_service] interpolate the
+  /// scrubber position itself between calls, so this doesn't need to run
+  /// on every [_tick] — only on real events (track change, play/pause,
+  /// seek, artwork load).
+  Future<void> _syncNotification() async {
+    final handler = ref.read(paadalAudioHandlerProvider);
+    final playerState = state.playerState;
+    final track = playerState?.track;
+
+    if (track == null) {
+      handler.mediaItem.add(null);
+      handler.playbackState.add(
+        handler.playbackState.value.copyWith(
+          playing: false,
+          controls: const [],
+          processingState: AudioProcessingState.idle,
+        ),
+      );
+      unawaited(_syncWidget(track: null));
+      return;
+    }
+
+    final artPath = state.artwork != null
+        ? await _writeArtworkFile(state.artwork!, track.uri)
+        : null;
+
+    handler.mediaItem.add(
+      MediaItem(
+        id: track.uri,
+        title: track.name,
+        artist: track.artist.name,
+        album: track.album.name,
+        duration: Duration(milliseconds: track.duration),
+        artUri: artPath != null ? File(artPath).uri : null,
+      ),
+    );
+
+    handler.playbackState.add(
+      PlaybackState(
+        controls: [
+          MediaControl.skipToPrevious,
+          state.isPaused ? MediaControl.play : MediaControl.pause,
+          MediaControl.skipToNext,
+        ],
+        systemActions: const {MediaAction.seek},
+        androidCompactActionIndices: const [0, 1, 2],
+        processingState: AudioProcessingState.ready,
+        playing: !state.isPaused,
+        updatePosition: state.livePosition,
+        speed: playerState?.playbackSpeed ?? 1.0,
+      ),
+    );
+
+    unawaited(_syncWidget(track: track, artPath: artPath));
+  }
+
+  /// audio_service's Android notification loads `artUri` as a real image
+  /// resource (not raw bytes), so the artwork we already fetch from the
+  /// Spotify SDK gets written to a temp file and referenced by its
+  /// `file://` URI. Overwriting the same path per track keeps this from
+  /// leaking files across a long session. Returns the plain file path (also
+  /// reused for the home-screen widget, which reads a path, not a URI).
+  Future<String?> _writeArtworkFile(Uint8List bytes, String trackUri) async {
+    try {
+      final dir = await getTemporaryDirectory();
+      final safeName = trackUri.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
+      final file = File('${dir.path}/paadal_notif_art_$safeName.jpg');
+      await file.writeAsBytes(bytes, flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Pushes the current track/playback state into the home-screen widget's
+  /// backing storage and asks Android to redraw it. Mirrors
+  /// [_syncNotification] — same trigger points, same "track == null" reset
+  /// case — but writes to [HomeWidget] instead of the media session.
+  Future<void> _syncWidget({required sdk.Track? track, String? artPath}) async {
+    try {
+      await HomeWidget.saveWidgetData('widget_has_track', track != null);
+      await HomeWidget.saveWidgetData('widget_title', track?.name);
+      await HomeWidget.saveWidgetData('widget_artist', track?.artist.name);
+      await HomeWidget.saveWidgetData('widget_art_path', artPath);
+      await HomeWidget.saveWidgetData('widget_is_paused', state.isPaused);
+      await HomeWidget.updateWidget(androidName: 'PaadalWidgetProvider');
+    } catch (_) {
+      // The widget is a nice-to-have; never let it disrupt real playback.
     }
   }
 

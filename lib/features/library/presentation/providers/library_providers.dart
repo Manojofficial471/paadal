@@ -112,35 +112,3 @@ final libraryControllerProvider =
     NotifierProvider.autoDispose<LibraryController, LibraryPageState>(
   LibraryController.new,
 );
-
-/// Per-track "is this in Liked Songs" check, cached by Riverpod per
-/// [trackId] so the same track doesn't get re-queried across screens.
-final isTrackSavedProvider =
-    FutureProvider.autoDispose.family<bool, String>((ref, trackId) {
-  return ref.watch(libraryRepositoryProvider).isTrackSaved(trackId);
-});
-
-class LikeController extends Notifier<void> {
-  @override
-  void build() {}
-
-  Future<void> toggle({
-    required String trackId,
-    required bool currentlyLiked,
-  }) async {
-    final repository = ref.read(libraryRepositoryProvider);
-    if (currentlyLiked) {
-      await repository.removeTrack(trackId);
-    } else {
-      await repository.saveTrack(trackId);
-    }
-    ref.invalidate(isTrackSavedProvider(trackId));
-    // The Liked Songs list itself needs refreshing too, but only if it's
-    // actually been loaded — invalidating is cheap either way.
-    ref.invalidate(libraryControllerProvider);
-  }
-}
-
-final likeControllerProvider = NotifierProvider<LikeController, void>(
-  LikeController.new,
-);

@@ -51,3 +51,10 @@ android {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // androidx.media.session.MediaButtonReceiver — used by PaadalWidgetProvider
+    // to dispatch play/pause/skip taps as media-button broadcasts into the
+    // same MediaSession audio_service already owns.
+    implementation("androidx.media:media:1.7.0")
+}

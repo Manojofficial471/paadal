@@ -1,5 +1,7 @@
 package com.paadal.app.paadal
 
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 
-class MainActivity : FlutterActivity()
+// AudioServiceActivity (not plain FlutterActivity) so tapping the media
+// notification/lock-screen card reopens the app correctly.
+class MainActivity : AudioServiceActivity()

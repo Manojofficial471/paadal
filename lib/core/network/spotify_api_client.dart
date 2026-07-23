@@ -43,7 +43,7 @@ class SpotifyApiClient {
       // Headers deliberately excluded — the Authorization bearer token
       // would otherwise land in plaintext in device logs.
       _dio.interceptors.add(LogInterceptor(
-        requestHeader: false,
+        requestHeader: true,
         requestBody: false,
         responseHeader: false,
         responseBody: true,

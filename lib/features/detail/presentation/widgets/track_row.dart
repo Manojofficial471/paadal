@@ -47,7 +47,7 @@ class TrackRow extends StatelessWidget {
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LikeButton(trackId: track.id, size: 20),
+          LikeButton(track: track, size: 20),
           Text(
             formatTrackDuration(track.durationMs),
             style: Theme.of(context).textTheme.bodySmall,

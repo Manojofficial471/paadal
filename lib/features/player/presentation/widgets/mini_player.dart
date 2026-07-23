@@ -24,7 +24,8 @@ class MiniPlayer extends ConsumerWidget {
         : 0.0;
 
     return GestureDetector(
-      onTap: () => Navigator.of(context).push(_expandRoute()),
+      onTap: () => Navigator.of(context, rootNavigator: true)
+          .push(NowPlayingScreen.route()),
       child: Container(
         height: 64,
         decoration: BoxDecoration(
@@ -111,26 +112,6 @@ class MiniPlayer extends ConsumerWidget {
           ],
         ),
       ),
-    );
-  }
-
-  Route<void> _expandRoute() {
-    return PageRouteBuilder<void>(
-      opaque: false,
-      transitionDuration: const Duration(milliseconds: 320),
-      reverseTransitionDuration: const Duration(milliseconds: 280),
-      pageBuilder: (context, animation, secondaryAnimation) =>
-          const NowPlayingScreen(),
-      transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 1),
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
-        );
-      },
     );
   }
 }

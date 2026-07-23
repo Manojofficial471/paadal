@@ -13,6 +13,7 @@ import '../../../../core/widgets/state_placeholders.dart';
 import '../../../player/presentation/utils/play_track_action.dart';
 import '../../../player/presentation/utils/track_actions_sheet.dart';
 import '../../domain/search_results.dart';
+import '../providers/recent_searches_providers.dart';
 import '../providers/search_providers.dart';
 import '../widgets/search_result_row.dart';
 
@@ -149,8 +150,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                         title: t.name,
                         subtitle: t.artistNames,
                         imageUrl: t.imageUrl,
-                        onTap: () =>
-                            playTrackWithFeedback(context, ref, t.uri),
+                        onTap: () {
+                          ref.read(recentSearchesProvider.notifier).add(t);
+                          playTrackAndOpenNowPlaying(context, ref, t.uri);
+                        },
                         onLongPress: () => showTrackActionsSheet(
                           context,
                           ref,
@@ -158,7 +161,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                           title: t.name,
                         ),
                         heroTag: null,
-                        trackId: t.id,
+                        favoriteTrack: t,
                       ),
                       emptyMessage: 'No matching tracks.',
                     ),
@@ -173,7 +176,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                         onTap: () => context.push(AppRoutes.album(a.id)),
                         onLongPress: null,
                         heroTag: 'cover-${a.id}',
-                        trackId: null,
+                        favoriteTrack: null,
                       ),
                       emptyMessage: 'No matching albums.',
                     ),
@@ -188,7 +191,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                         onTap: () => context.push(AppRoutes.artist(a.id)),
                         onLongPress: null,
                         heroTag: null,
-                        trackId: null,
+                        favoriteTrack: null,
                       ),
                       emptyMessage: 'No matching artists.',
                     ),
@@ -203,7 +206,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                         onTap: () => context.push(AppRoutes.playlist(p.id)),
                         onLongPress: null,
                         heroTag: 'cover-${p.id}',
-                        trackId: null,
+                        favoriteTrack: null,
                       ),
                       emptyMessage: 'No matching playlists.',
                     ),
@@ -211,12 +214,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
                 ),
               ),
             ] else
-              Expanded(
-                child: EmptyState(
-                  icon: Icons.search_rounded,
-                  message: 'Search for songs, artists,\nalbums and playlists.',
-                ),
-              ),
+              const Expanded(child: _RecentSearches()),
           ],
         ),
       ),
@@ -298,6 +296,67 @@ class _SlidingTabSelector extends StatelessWidget {
   }
 }
 
+class _RecentSearches extends ConsumerWidget {
+  const _RecentSearches();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final recent = ref.watch(recentSearchesProvider);
+
+    if (recent.isEmpty) {
+      return const EmptyState(
+        icon: Icons.search_rounded,
+        message: 'Search for songs, artists,\nalbums and playlists.',
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Recent searches',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                ),
+              ),
+              TextButton(
+                onPressed: () =>
+                    ref.read(recentSearchesProvider.notifier).clear(),
+                child: const Text('Clear'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            itemCount: recent.length,
+            itemBuilder: (context, index) {
+              final t = recent[index];
+              return SearchResultRow(
+                title: t.name,
+                subtitle: t.artistNames,
+                imageUrl: t.imageUrl,
+                onTap: () {
+                  ref.read(recentSearchesProvider.notifier).add(t);
+                  playTrackAndOpenNowPlaying(context, ref, t.uri);
+                },
+                onLongPress: () =>
+                    ref.read(recentSearchesProvider.notifier).remove(t.id),
+                favoriteTrack: t,
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 typedef _RowData = ({
   String title,
   String subtitle,
@@ -305,7 +364,7 @@ typedef _RowData = ({
   VoidCallback? onTap,
   VoidCallback? onLongPress,
   String? heroTag,
-  String? trackId,
+  Track? favoriteTrack,
 });
 
 class _ResultsTab<T> extends ConsumerWidget {
@@ -357,7 +416,7 @@ class _ResultsTab<T> extends ConsumerWidget {
               onTap: row.onTap,
               onLongPress: row.onLongPress,
               heroTag: row.heroTag,
-              trackId: row.trackId,
+              favoriteTrack: row.favoriteTrack,
             )
                 .animate()
                 .fadeIn(

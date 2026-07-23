@@ -40,4 +40,27 @@ class Track {
       uri: uri,
     );
   }
+
+  /// Round-trip serialization for on-device storage (e.g. local
+  /// favorites) — deliberately separate from [fromJson], which parses
+  /// Spotify's API shape.
+  Map<String, dynamic> toLocalJson() => {
+        'id': id,
+        'name': name,
+        'artistNames': artistNames,
+        'albumName': albumName,
+        'imageUrl': imageUrl,
+        'durationMs': durationMs,
+        'uri': uri,
+      };
+
+  factory Track.fromLocalJson(Map<String, dynamic> json) => Track(
+        id: json['id'] as String,
+        name: json['name'] as String,
+        artistNames: json['artistNames'] as String,
+        albumName: json['albumName'] as String,
+        imageUrl: json['imageUrl'] as String?,
+        durationMs: json['durationMs'] as int,
+        uri: json['uri'] as String,
+      );
 }

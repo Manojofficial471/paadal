@@ -1,11 +1,39 @@
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/accent_color_provider.dart';
 import 'core/theme/app_theme.dart';
+import 'features/player/data/notification_audio_handler.dart';
+import 'features/player/presentation/providers/player_providers.dart';
 
-void main() {
-  runApp(const ProviderScope(child: PaadalApp()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Sets up the Android media-style notification / lock-screen card. Must
+  // happen before ProviderScope exists — PlayerController reads the
+  // resulting handler (via provider override) to push playback state into
+  // it and wire its controls back to real Spotify playback.
+  final audioHandler = await AudioService.init(
+    builder: () => PaadalAudioHandler(),
+    config: const AudioServiceConfig(
+      androidNotificationChannelId: 'com.paadal.app.playback',
+      androidNotificationChannelName: 'Paadal playback',
+      androidNotificationIcon: 'mipmap/ic_launcher',
+      androidShowNotificationBadge: true,
+      androidStopForegroundOnPause: false,
+      notificationColor: AppTheme.defaultAccent,
+    ),
+  );
+
+  runApp(
+    ProviderScope(
+      overrides: [
+        paadalAudioHandlerProvider.overrideWithValue(audioHandler),
+      ],
+      child: const PaadalApp(),
+    ),
+  );
 }
 
 class PaadalApp extends ConsumerWidget {

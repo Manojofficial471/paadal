@@ -108,7 +108,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               uri: track.uri,
               title: track.name,
             ),
-            trackId: track.id,
+            favoriteTrack: track,
           ).animate().fadeIn(
                 delay: (index.clamp(0, 10) * 20).ms,
                 duration: 200.ms,

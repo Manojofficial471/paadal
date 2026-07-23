@@ -32,20 +32,8 @@ class LibraryRepository {
     return LikedSongsPage(tracks: items, total: data['total'] as int? ?? 0);
   }
 
-  Future<bool> isTrackSaved(String trackId) async {
-    final response = await _dio.get<List<dynamic>>(
-      '/me/tracks/contains',
-      queryParameters: {'ids': trackId},
-    );
-    final results = response.data ?? const [];
-    return results.isNotEmpty && results.first == true;
-  }
-
-  Future<void> saveTrack(String trackId) {
-    return _dio.put('/me/tracks', queryParameters: {'ids': trackId});
-  }
-
-  Future<void> removeTrack(String trackId) {
-    return _dio.delete('/me/tracks', queryParameters: {'ids': trackId});
-  }
+  // Deliberately no isTrackSaved/saveTrack/removeTrack here — Spotify
+  // returns 403 Forbidden for Save/Remove/Check Saved Tracks on apps in
+  // Development Mode (confirmed via direct API testing). Favoriting is
+  // handled entirely locally instead; see LocalFavoritesStore.
 }
