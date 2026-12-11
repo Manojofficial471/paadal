@@ -3,16 +3,16 @@ import 'dart:math' as math;
 import 'dart:ui';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart' hide RepeatMode;
+import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shake/shake.dart';
 import 'package:spotify_sdk/models/player_options.dart' show RepeatMode;
 import 'package:spotify_sdk/models/track.dart' as sdk;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import '../../../../core/models/track.dart' as core;
 import '../../../../core/theme/app_theme.dart';
-import '../../../../core/widgets/random_lottie_overlay.dart';
-import '../../../home/presentation/providers/home_providers.dart';
+import '../../../../core/widgets/glass_surface.dart';
+import '../../../library/presentation/providers/local_favorites_providers.dart';
 import '../../../library/presentation/widgets/like_button.dart';
 import '../../domain/player_ui_state.dart';
 import '../providers/player_providers.dart';
@@ -38,8 +38,10 @@ class NowPlayingScreen extends ConsumerStatefulWidget {
       pageBuilder: (context, animation, secondaryAnimation) =>
           const NowPlayingScreen(),
       transitionsBuilder: (context, animation, secondaryAnimation, child) {
-        final curved =
-            CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
         return SlideTransition(
           position: Tween<Offset>(
             begin: const Offset(0, 1),
@@ -65,25 +67,31 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   // forth doesn't spam enable/disable calls.
   bool _wakelockHeld = false;
 
-  // Tapping the decorative dancing character hides it; once hidden, only a
-  // physical shake brings it back (not another tap) — a small easter egg
-  // rather than a normal toggle.
-  bool _lottieHidden = false;
-  ShakeDetector? _shakeDetector;
+  /// Swipe-down-to-dismiss: how far the player has been pulled down.
+  double _pull = 0;
+  bool _pulling = false;
+  static const _dismissDistance = 140.0;
 
-  void _hideLottie() {
-    if (_lottieHidden) return;
-    setState(() => _lottieHidden = true);
-    _shakeDetector ??= ShakeDetector.waitForStart(
-      onPhoneShake: (_) => _showLottie(),
-    );
-    _shakeDetector!.startListening();
+  void _onPullUpdate(DragUpdateDetails d) {
+    // Only downward pulls start it; once started, follow both ways.
+    if (_pull == 0 && d.delta.dy < 0) return;
+    setState(() {
+      _pulling = true;
+      _pull = (_pull + d.delta.dy).clamp(0.0, double.infinity);
+    });
   }
 
-  void _showLottie() {
-    if (!_lottieHidden) return;
-    setState(() => _lottieHidden = false);
-    _shakeDetector?.stopListening();
+  void _onPullEnd(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0;
+    if (_pull > _dismissDistance || (v > 900 && _pull > 20)) {
+      HapticFeedback.lightImpact();
+      Navigator.of(context).maybePop();
+      return;
+    }
+    setState(() {
+      _pulling = false;
+      _pull = 0; // springs back (see AnimatedSlide/Scale in build)
+    });
   }
 
   // Landscape "song mode" is a hands-off desk/stand display (lyrics,
@@ -103,12 +111,10 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   @override
   void dispose() {
     if (_wakelockHeld) WakelockPlus.disable();
-    _shakeDetector?.stopListening();
     super.dispose();
   }
 
   void _skipNext() {
-    print("button has been pressed");
     _direction = 1;
     ref.read(playerControllerProvider.notifier).skipNext();
   }
@@ -128,13 +134,17 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       (_) => _syncWakelock(isLandscape),
     );
 
-    return Scaffold(
+    final canPull = track != null && !isLandscape;
+    final pullT = (_pull / 600).clamp(0.0, 1.0);
+    final springBack = Duration(milliseconds: _pulling ? 0 : 380);
+
+    final page = Scaffold(
       backgroundColor: AppTheme.background,
       body: Stack(
         fit: StackFit.expand,
         children: [
           KenBurnsBackground(imageBytes: playerState.artwork),
-          if (isLandscape) const _AmbientOrbs(),
+          const _AmbientOrbs(),
           SafeArea(
             child: track == null
                 ? Column(
@@ -175,74 +185,115 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                           child: Padding(
                             key: ValueKey(track.uri),
                             padding: const EdgeInsets.symmetric(horizontal: 32),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                // Placeholder decorative touch — a
-                                // small random dancing character above
-                                // the cover, not covering it. Tapping
-                                // it hides it; shaking the phone is
-                                // the only way to bring it back.
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 32,
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.end,
-                                    children: [
-                                      if (!_lottieHidden)
-                                        GestureDetector(
-                                          onTap: _hideLottie,
-                                          child: RandomLottieOverlay(
-                                            size: 100,
-                                            isPlaying: !playerState.isPaused,
-                                            seed: track.uri,
+                            // Sized from the space actually available
+                            // (after the notch / home bar), so nothing
+                            // overflows on any phone: the art takes what's
+                            // left after the fixed parts, and "Next up"
+                            // drops out on short screens.
+                            child: LayoutBuilder(
+                              builder: (context, box) {
+                                // Fixed parts: title (2 lines), artist,
+                                // scrubber, control pill and gaps, plus the
+                                // orb hanging below the art. "Next up" only
+                                // if the cover still gets a decent size.
+                                const reserved = 252.0;
+                                const nextUpHeight = 84.0;
+                                double artFor(double h) {
+                                  // Box = art + ~58px of hanging orb.
+                                  final art = h - reserved - 58;
+                                  return art.clamp(
+                                    _CurvedCover.minSize,
+                                    box.maxWidth,
+                                  );
+                                }
+
+                                final showNextUp =
+                                    box.maxHeight -
+                                        reserved -
+                                        nextUpHeight -
+                                        58 >=
+                                    250;
+                                final artSize = artFor(
+                                  showNextUp
+                                      ? box.maxHeight - nextUpHeight
+                                      : box.maxHeight,
+                                );
+                                final coreTrack = core.Track(
+                                  id: track.uri.split(':').last,
+                                  name: track.name,
+                                  artistNames: track.artist.name ?? '',
+                                  albumName: track.album.name ?? '',
+                                  durationMs: track.duration,
+                                  uri: track.uri,
+                                );
+                                return Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    _ArtMotion(
+                                      playing: !playerState.isPaused,
+                                      child: _CurvedCover(
+                                        size: artSize,
+                                        artwork: playerState.artwork,
+                                        track: coreTrack,
+                                        playing: !playerState.isPaused,
+                                        onSkipNext: _skipNext,
+                                        onSkipPrevious: _skipPrevious,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 18),
+                                    Text(
+                                      track.name,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .headlineMedium
+                                          ?.copyWith(
+                                            fontSize: 24,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -.3,
+                                            height: 1.15,
                                           ),
-                                        )
-                                      else
-                                        const SizedBox(width: 100, height: 100),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      track.artist.name ?? '',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                            fontSize: 15,
+                                            color: Colors.white.withValues(
+                                              alpha: .7,
+                                            ),
+                                          ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    PlaybackProgressBar(
+                                      position: playerState.livePosition,
+                                      duration: playerState.trackDuration,
+                                      onSeekEnd: (position) => ref
+                                          .read(
+                                            playerControllerProvider.notifier,
+                                          )
+                                          .seek(position),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    _SecondaryControlsRow(
+                                      playerState: playerState,
+                                      track: coreTrack,
+                                    ),
+                                    if (showNextUp) ...[
+                                      const SizedBox(height: 20),
+                                      const _NextUpRow(),
                                     ],
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                _AlbumArtCard(
-                                  track: track,
-                                  playerState: playerState,
-                                  onSkipNext: _skipNext,
-                                  onSkipPrevious: _skipPrevious,
-                                ),
-                                const SizedBox(height: 20),
-                                Text(
-                                  track.name,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .headlineMedium
-                                      ?.copyWith(fontSize: 22),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  track.artist.name ?? '',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                const SizedBox(height: 20),
-                                PlaybackProgressBar(
-                                  position: playerState.livePosition,
-                                  duration: playerState.trackDuration,
-                                  onSeekEnd: (position) => ref
-                                      .read(playerControllerProvider.notifier)
-                                      .seek(position),
-                                ),
-                                const SizedBox(height: 8),
-                                _SecondaryControlsRow(playerState: playerState),
-                                const SizedBox(height: 24),
-                                const _NextUpRow(),
-                              ],
+                                  ],
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -252,6 +303,107 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           ),
         ],
       ),
+    );
+
+    if (!canPull) return page;
+
+    // Swipe down anywhere: the page follows the finger as a rounded card
+    // over a dimming backdrop, and closes past [_dismissDistance] (or on a
+    // quick flick); otherwise it springs back.
+    return GestureDetector(
+      onVerticalDragUpdate: _onPullUpdate,
+      onVerticalDragEnd: _onPullEnd,
+      onVerticalDragCancel: () => setState(() {
+        _pulling = false;
+        _pull = 0;
+      }),
+      child: ColoredBox(
+        color: Colors.black.withValues(alpha: .5 * (1 - pullT)),
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(end: _pull),
+          duration: springBack,
+          curve: Curves.easeOutBack,
+          builder: (context, pull, child) {
+            final t = (pull / 600).clamp(0.0, 1.0);
+            return Transform.translate(
+              offset: Offset(0, pull),
+              child: Transform.scale(
+                scale: 1 - .08 * t,
+                alignment: Alignment.topCenter,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular((pull / 3).clamp(0, 36)),
+                  child: child,
+                ),
+              ),
+            );
+          },
+          child: page,
+        ),
+      ),
+    );
+  }
+}
+
+/// Album art that "breathes" with playback — eases back when paused and
+/// springs forward on play — and tilts in 3D toward the finger while
+/// touched. Uses a [Listener] (not a gesture recognizer) to follow the
+/// pointer, so it never competes with the card's own buttons and swipes.
+class _ArtMotion extends StatefulWidget {
+  const _ArtMotion({required this.playing, required this.child});
+
+  final bool playing;
+  final Widget child;
+
+  @override
+  State<_ArtMotion> createState() => _ArtMotionState();
+}
+
+class _ArtMotionState extends State<_ArtMotion> {
+  static const _maxTilt = .14; // radians (~8°)
+
+  /// Pointer offset from centre, -1..1 on each axis; zero when not touched.
+  Offset _tilt = Offset.zero;
+
+  void _track(PointerEvent e, Size size) {
+    if (size.isEmpty) return;
+    final dx = (e.localPosition.dx / size.width) * 2 - 1;
+    final dy = (e.localPosition.dy / size.height) * 2 - 1;
+    setState(() => _tilt = Offset(dx.clamp(-1.0, 1.0), dy.clamp(-1.0, 1.0)));
+  }
+
+  void _reset() => setState(() => _tilt = Offset.zero);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        return Listener(
+          onPointerDown: (e) => _track(e, size),
+          onPointerMove: (e) => _track(e, size),
+          onPointerUp: (_) => _reset(),
+          onPointerCancel: (_) => _reset(),
+          child: AnimatedScale(
+            scale: widget.playing ? 1 : .9,
+            duration: const Duration(milliseconds: 520),
+            curve: widget.playing ? Curves.easeOutBack : Curves.easeOutCubic,
+            child: TweenAnimationBuilder<Offset>(
+              tween: Tween(end: _tilt),
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOut,
+              builder: (context, tilt, child) => Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, .0012) // perspective
+                  ..rotateX(-tilt.dy * _maxTilt)
+                  ..rotateY(tilt.dx * _maxTilt),
+                child: child,
+              ),
+              child: widget.child,
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -884,283 +1036,262 @@ class _NextUpRow extends ConsumerWidget {
   }
 }
 
-/// The reference design's "record sleeve" card: cover art with two shallow
-/// bites cut from its bottom corners (nesting the previous/next buttons) and
-/// a deeper one at bottom-centre (nesting play/pause), so the transport
-/// controls read as part of the art itself instead of a separate row below
-/// it. Add-to-queue and like sit as small dark badges over the top corners.
-class _AlbumArtCard extends ConsumerWidget {
-  const _AlbumArtCard({
+/// The curved cover: album art whose bottom edge dips smoothly around a
+/// glowing play/pause orb, with glass previous / next buttons on either
+/// side just below the edge — the controls read as part of the art.
+///
+/// Every position is derived from [size] (orb ≈ 27% of the art, dip cut to
+/// fit it, skip buttons a fixed gap outside it), so nothing can slide under
+/// anything else when the cover resizes — the bug the old fixed-width
+/// layout had.
+///
+/// * Double-tap the art → like (heart burst).
+/// * Swipe the art left / right → next / previous.
+/// (Breathing and 3D tilt come from the surrounding [_ArtMotion].)
+class _CurvedCover extends ConsumerStatefulWidget {
+  const _CurvedCover({
+    required this.size,
+    required this.artwork,
     required this.track,
-    required this.playerState,
+    required this.playing,
     required this.onSkipNext,
     required this.onSkipPrevious,
   });
 
-  final sdk.Track track;
-  final PlayerUiState playerState;
+  final double size;
+  final Uint8List? artwork;
+  final core.Track track;
+  final bool playing;
   final VoidCallback onSkipNext;
   final VoidCallback onSkipPrevious;
 
-  static const _maxSize = 300.0;
-  static const _sideButtonSize = 38.0;
-  static const _playButtonSize = 92.0;
-  static const _sideButtonGap = 20.0;
+  /// Smallest art the controls fit under (orb + both skip buttons + gaps).
+  static const minSize = 220.0;
 
-  // Fraction of the play button's own height that tucks up above the
-  // card's bottom edge — sets the baseline for how deep the centre notch
-  // needs to be so the cut and the button stay lined up with no visible
-  // gap between them. _notchDepthPadding trims that back down (a shallower
-  // valley), while _notchWidthPadding widens the curve's base independently
-  // of how deep it dips.
-  static const _overlapFraction = 0.28;
-  static const _notchDepthPadding = 6.0;
-  static const _notchWidthPadding = 46.0;
+  static double orbSize(double size) => (size * .27).clamp(70.0, 86.0);
+  static const _orbOverlap = .32; // share of the orb tucked into the dip
+  static const _skipSize = 50.0;
+  static const _skipGap = 14.0; // between orb and each skip button
 
-  // Skip buttons rest below the card, not tucked into any notch — no
-  // overlap, plus a small explicit drop so they read as clearly separate
-  // from the card's rounded corner rather than touching it.
-  static const _sideOverlapFraction = 0.0;
-  static const _sideButtonDrop = 6.0;
-
-  // Carousel peeks — a sliver of the previous/next track's art shown just
-  // outside the main card's edges, like the next/previous page of a
-  // carousel. Short of full card height so they never reach down into the
-  // skip-button row below the card.
-  static const _peekWidth = 28.0;
-  static const _peekHeightInset = 24.0;
+  /// Total height: the orb hangs below the art.
+  static double boxHeight(double size) =>
+      size + orbSize(size) * (1 - _orbOverlap);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final controller = ref.read(playerControllerProvider.notifier);
-    final coreTrack = core.Track(
-      id: track.uri.split(':').last,
-      name: track.name,
-      artistNames: track.artist.name ?? '',
-      albumName: track.album.name ?? '',
-      durationMs: track.duration,
-      uri: track.uri,
-    );
-
-    final nextTrack = ref.watch(queueProvider).valueOrNull?.firstOrNull;
-    final previousTrack = ref
-        .watch(recentlyPlayedProvider)
-        .valueOrNull
-        ?.firstOrNull;
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cardSize = constraints.maxWidth < _maxSize
-            ? constraints.maxWidth
-            : _maxSize;
-        final peekHeight = cardSize - _peekHeightInset * 2;
-        // How far below the flat edge each button's *bottom* sits — with
-        // overlapFraction of the button tucked up above the edge, the rest
-        // ((1 - overlapFraction) of its height) hangs below.
-        final sideButtonBottom =
-            _sideButtonSize * (1 - _sideOverlapFraction) + _sideButtonDrop;
-        final playButtonBottom = _playButtonSize * (1 - _overlapFraction);
-        final centerNotchDepth =
-            _playButtonSize * _overlapFraction + _notchDepthPadding;
-        // Side buttons sit just outside the play button, not tucked into
-        // their own notches — only the centre dip is cut from the card.
-        final sideButtonInset =
-            cardSize / 2 -
-            _playButtonSize / 2 -
-            _sideButtonGap -
-            _sideButtonSize;
-
-        // The card, its peeking neighbours, and its overflowing buttons all
-        // need to live inside one box sized to actually contain them —
-        // Positioned children painted outside a Stack's own bounds (even
-        // with clipBehavior: Clip.none) are visible but NOT hit-testable,
-        // since Flutter's hit-testing rejects a point before it reaches
-        // children positioned beyond the parent's declared size. So instead
-        // of a cardSize x cardSize box with buttons overflowing past its
-        // edges, the box itself is grown to the full visual extent, and the
-        // card/buttons are positioned inside it (offset by xInset/bottomLift
-        // instead of relying on overflow).
-        final xInset = _peekWidth;
-        final bottomLift = playButtonBottom;
-        final boxWidth = cardSize + xInset * 2;
-        final boxHeight = cardSize + bottomLift;
-
-        return Center(
-          child: SizedBox(
-            width: boxWidth,
-            height: boxHeight,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                if (previousTrack?.imageUrl != null)
-                  Positioned(
-                    left: 0,
-                    top: _peekHeightInset,
-                    width: _peekWidth,
-                    height: peekHeight,
-                    child: _PeekCard(
-                      imageUrl: previousTrack!.imageUrl!,
-                      roundedSide: HorizontalSide.left,
-                      onTap: onSkipPrevious,
-                    ),
-                  ),
-                if (nextTrack?.imageUrl != null)
-                  Positioned(
-                    right: 0,
-                    top: _peekHeightInset,
-                    width: _peekWidth,
-                    height: peekHeight,
-                    child: _PeekCard(
-                      imageUrl: nextTrack!.imageUrl!,
-                      roundedSide: HorizontalSide.right,
-                      onTap: onSkipNext,
-                    ),
-                  ),
-                Positioned(
-                  left: xInset,
-                  top: 0,
-                  width: cardSize,
-                  height: cardSize,
-                  child: GestureDetector(
-                    onHorizontalDragEnd: (details) {
-                      final velocity = details.primaryVelocity ?? 0;
-                      if (velocity < -250) {
-                        onSkipNext();
-                      } else if (velocity > 250) {
-                        onSkipPrevious();
-                      }
-                    },
-                    child: Hero(
-                      tag: 'player-cover',
-                      child: ClipPath(
-                        clipper: _ScallopedBottomClipper(
-                          cornerRadius: 40,
-                          centerDipHalfWidth:
-                              _playButtonSize / 2 + _notchWidthPadding,
-                          centerDipDepth: centerNotchDepth,
-                        ),
-                        child: SizedBox(
-                          width: cardSize,
-                          height: cardSize,
-                          child: playerState.artwork != null
-                              ? Image.memory(
-                                  playerState.artwork!,
-                                  fit: BoxFit.cover,
-                                )
-                              : Container(
-                                  color: AppTheme.surfaceVariant,
-                                  child: const Icon(
-                                    Icons.music_note_rounded,
-                                    size: 64,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 16,
-                  right: 16 + xInset,
-                  child: Container(
-                    width: 36,
-                    height: 36,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color(0xCC1A1A1A),
-                    ),
-                    child: Center(
-                      child: LikeButton(track: coreTrack, size: 18),
-                    ),
-                  ),
-                ),
-                Positioned(
-                  bottom: bottomLift - sideButtonBottom,
-                  left: sideButtonInset + xInset,
-                  child: _CircleIconButton(
-                    icon: Icons.skip_previous_rounded,
-                    size: _sideButtonSize,
-                    onTap: onSkipPrevious,
-                  ),
-                ),
-                Positioned(
-                  bottom: bottomLift - sideButtonBottom,
-                  right: sideButtonInset + xInset,
-                  child: _CircleIconButton(
-                    icon: Icons.skip_next_rounded,
-                    size: _sideButtonSize,
-                    onTap: onSkipNext,
-                  ),
-                ),
-                Positioned(
-                  bottom: 0,
-                  left: cardSize / 2 - _playButtonSize / 2 + xInset,
-                  child: _CircleIconButton(
-                    icon: playerState.isPaused
-                        ? Icons.play_arrow_rounded
-                        : Icons.pause_rounded,
-                    size: _playButtonSize,
-                    onTap: controller.togglePlayPause,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
+  ConsumerState<_CurvedCover> createState() => _CurvedCoverState();
 }
 
-enum HorizontalSide { left, right }
+class _CurvedCoverState extends ConsumerState<_CurvedCover>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _burst = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 750),
+  );
 
-/// A sliver of the neighbouring track's art peeking out from behind the
-/// main [_AlbumArtCard], hinting at a carousel of prev/current/next cards.
-/// Rounded only on its outer edge (the one further from the main card) so
-/// it reads as tucked underneath rather than a separate floating chip, and
-/// dimmed so it doesn't compete with the card in focus. Tapping it skips to
-/// that track.
-class _PeekCard extends StatelessWidget {
-  const _PeekCard({
-    required this.imageUrl,
-    required this.roundedSide,
-    required this.onTap,
-  });
+  @override
+  void dispose() {
+    _burst.dispose();
+    super.dispose();
+  }
 
-  final String imageUrl;
-  final HorizontalSide roundedSide;
-  final VoidCallback onTap;
+  void _like() {
+    HapticFeedback.mediumImpact();
+    final favorites = ref.read(localFavoritesProvider.notifier);
+    // Double-tap only ever likes (like Instagram); un-like is the heart in
+    // the control pill. The burst plays either way as feedback.
+    if (!favorites.isFavorite(widget.track.id)) favorites.toggle(widget.track);
+    _burst.forward(from: 0);
+  }
+
+  void _onSwipeEnd(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0;
+    if (v < -400) {
+      HapticFeedback.selectionClick();
+      widget.onSkipNext();
+    } else if (v > 400) {
+      HapticFeedback.selectionClick();
+      widget.onSkipPrevious();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final radius = const Radius.circular(28);
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.horizontal(
-          left: roundedSide == HorizontalSide.left ? radius : Radius.zero,
-          right: roundedSide == HorizontalSide.right ? radius : Radius.zero,
-        ),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            CachedNetworkImage(imageUrl: imageUrl, fit: BoxFit.cover),
-            Container(color: Colors.black.withValues(alpha: .45)),
-          ],
-        ),
+    final accent = Theme.of(context).colorScheme.primary;
+    final size = widget.size;
+    final orb = _CurvedCover.orbSize(size);
+    const skip = _CurvedCover._skipSize;
+    final cx = size / 2;
+    final orbTop = size - orb * _CurvedCover._orbOverlap;
+    final clipper = _ScallopedBottomClipper(
+      cornerRadius: size * .08 + 8,
+      centerDipHalfWidth: orb / 2 + 42,
+      centerDipDepth: orb * _CurvedCover._orbOverlap + 8,
+    );
+    final skipOffset = orb / 2 + _CurvedCover._skipGap + skip / 2;
+
+    return SizedBox(
+      width: size,
+      height: _CurvedCover.boxHeight(size),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // Accent glow following the curved silhouette.
+          Positioned(
+            left: 0,
+            top: 0,
+            width: size,
+            height: size,
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _CurveGlowPainter(clipper: clipper, color: accent),
+              ),
+            ),
+          ),
+          // The art itself (gestures live here, not on the buttons).
+          Positioned(
+            left: 0,
+            top: 0,
+            width: size,
+            height: size,
+            child: Semantics(
+              image: true,
+              label: 'Album art. Double-tap to like, swipe to change track.',
+              child: GestureDetector(
+                onDoubleTap: _like,
+                onHorizontalDragEnd: _onSwipeEnd,
+                child: ClipPath(
+                  clipper: clipper,
+                  child: widget.artwork != null
+                      ? Image.memory(
+                          widget.artwork!,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                        )
+                      : Container(
+                          color: AppTheme.surfaceVariant,
+                          child: Icon(
+                            Icons.music_note_rounded,
+                            size: size * .25,
+                            color: accent,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ),
+          // Heart burst on double-tap.
+          Positioned(
+            left: 0,
+            top: 0,
+            width: size,
+            height: size,
+            child: IgnorePointer(
+              child: Center(
+                child: AnimatedBuilder(
+                  animation: _burst,
+                  builder: (context, _) {
+                    final t = _burst.value;
+                    if (t == 0 || t == 1) return const SizedBox.shrink();
+                    final scale =
+                        Curves.elasticOut.transform((t / .55).clamp(0.0, 1.0)) *
+                        (1 + .15 * t);
+                    final opacity = t < .6 ? 1.0 : 1 - (t - .6) / .4;
+                    return Opacity(
+                      opacity: opacity.clamp(0.0, 1.0),
+                      child: Transform.scale(
+                        scale: scale,
+                        child: Icon(
+                          Icons.favorite_rounded,
+                          size: size * .3,
+                          color: Colors.white,
+                          shadows: [
+                            Shadow(
+                              color: accent.withValues(alpha: .9),
+                              blurRadius: 30,
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+          // Previous / next: just below the edge, a fixed gap outside the orb.
+          Positioned(
+            left: cx - skipOffset - skip / 2,
+            top: size + 4,
+            child: _RoundButton(
+              label: 'Previous',
+              icon: Icons.skip_previous_rounded,
+              size: skip,
+              iconSize: 26,
+              onTap: widget.onSkipPrevious,
+            ),
+          ),
+          Positioned(
+            left: cx + skipOffset - skip / 2,
+            top: size + 4,
+            child: _RoundButton(
+              label: 'Next',
+              icon: Icons.skip_next_rounded,
+              size: skip,
+              iconSize: 26,
+              onTap: widget.onSkipNext,
+            ),
+          ),
+          // Play / pause orb, nested in the dip.
+          Positioned(
+            left: cx - orb / 2,
+            top: orbTop,
+            child: _PlayPauseOrb(
+              size: orb,
+              playing: widget.playing,
+              accent: accent,
+              onTap: () =>
+                  ref.read(playerControllerProvider.notifier).togglePlayPause(),
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-/// Clips a rounded-rect down to the scalloped card shape — the bottom edge
-/// is one continuous curve that rises smoothly into a shallow valley around
-/// the play button (see [_AlbumArtCard._overlapFraction] for how deep),
-/// rather than a circle punched out of a straight edge. Each half of the
-/// valley is a single cubic Bézier whose control points keep the tangent
-/// horizontal both where it meets the flat edge and at the centre peak, so
-/// the whole bottom reads as one soft wave with no sharp kinks where the
-/// cut would otherwise meet the straight edge.
+/// Soft accent glow + drop shadow in the exact curved shape of the cover.
+class _CurveGlowPainter extends CustomPainter {
+  _CurveGlowPainter({required this.clipper, required this.color});
+
+  final _ScallopedBottomClipper clipper;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = clipper.getClip(size);
+    canvas.drawPath(
+      path.shift(const Offset(0, 16)),
+      Paint()
+        ..color = color.withValues(alpha: .35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 26),
+    );
+    canvas.drawPath(
+      path.shift(const Offset(0, 8)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: .45)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CurveGlowPainter old) =>
+      old.color != color || old.clipper.shouldReclip(clipper);
+}
+
+/// Cuts the art's bottom edge into one continuous curve that dips smoothly
+/// around the play orb. Each half of the dip is a cubic Bézier whose
+/// control points keep the tangent horizontal where it meets the flat edge
+/// and at the centre, so there's no visible kink.
 class _ScallopedBottomClipper extends CustomClipper<Path> {
   const _ScallopedBottomClipper({
     required this.cornerRadius,
@@ -1210,37 +1341,162 @@ class _ScallopedBottomClipper extends CustomClipper<Path> {
   }
 
   @override
-  bool shouldReclip(covariant _ScallopedBottomClipper oldClipper) =>
-      oldClipper.cornerRadius != cornerRadius ||
-      oldClipper.centerDipHalfWidth != centerDipHalfWidth ||
-      oldClipper.centerDipDepth != centerDipDepth;
+  bool shouldReclip(covariant _ScallopedBottomClipper old) =>
+      old.cornerRadius != cornerRadius ||
+      old.centerDipHalfWidth != centerDipHalfWidth ||
+      old.centerDipDepth != centerDipDepth;
 }
 
-/// Small dark circular icon button used for the badges/transport buttons
-/// nested into [_AlbumArtCard].
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({
+/// Frosted round button that squishes on press.
+class _RoundButton extends StatefulWidget {
+  const _RoundButton({
+    required this.label,
     required this.icon,
+    required this.size,
     required this.onTap,
-    this.size = 44,
+    this.iconSize = 22,
   });
 
+  final String label;
   final IconData icon;
-  final VoidCallback onTap;
   final double size;
+  final double iconSize;
+  final VoidCallback onTap;
+
+  @override
+  State<_RoundButton> createState() => _RoundButtonState();
+}
+
+class _RoundButtonState extends State<_RoundButton> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: const Color(0xE61A1A1A),
-      shape: const CircleBorder(),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Icon(icon, color: Colors.white, size: size * 0.5),
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        child: ExcludeSemantics(
+          child: AnimatedScale(
+            scale: _pressed ? .86 : 1,
+            duration: Duration(milliseconds: _pressed ? 80 : 300),
+            curve: _pressed ? Curves.easeOut : Curves.elasticOut,
+            child: GlassSurface(
+              borderRadius: BorderRadius.circular(widget.size / 2),
+              tint: .22,
+              shadow: false,
+              child: SizedBox.square(
+                dimension: widget.size,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  transitionBuilder: (child, anim) =>
+                      ScaleTransition(scale: anim, child: child),
+                  child: Icon(
+                    widget.icon,
+                    key: ValueKey(widget.icon),
+                    size: widget.iconSize,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Big accent play/pause orb: glows while playing, squishes on press, icon
+/// spins between play and pause.
+class _PlayPauseOrb extends StatefulWidget {
+  const _PlayPauseOrb({
+    required this.size,
+    required this.playing,
+    required this.accent,
+    required this.onTap,
+  });
+
+  final double size;
+  final bool playing;
+  final Color accent;
+  final VoidCallback onTap;
+
+  @override
+  State<_PlayPauseOrb> createState() => _PlayPauseOrbState();
+}
+
+class _PlayPauseOrbState extends State<_PlayPauseOrb> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accent;
+    final iconColor = accent.computeLuminance() > .45
+        ? Colors.black87
+        : Colors.white;
+    return Semantics(
+      button: true,
+      label: widget.playing ? 'Pause' : 'Play',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: () {
+          HapticFeedback.mediumImpact();
+          widget.onTap();
+        },
+        child: ExcludeSemantics(
+          child: AnimatedScale(
+            scale: _pressed ? .88 : 1,
+            duration: Duration(milliseconds: _pressed ? 80 : 340),
+            curve: _pressed ? Curves.easeOut : Curves.elasticOut,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 380),
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color.lerp(accent, Colors.white, .25)!, accent],
+                ),
+                border: Border.all(color: Colors.white.withValues(alpha: .35)),
+                boxShadow: [
+                  BoxShadow(
+                    color: accent.withValues(alpha: widget.playing ? .6 : .3),
+                    blurRadius: widget.playing ? 28 : 14,
+                    spreadRadius: widget.playing ? 2 : -2,
+                  ),
+                ],
+              ),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                transitionBuilder: (child, anim) => RotationTransition(
+                  turns: Tween(begin: -.25, end: 0.0).animate(anim),
+                  child: ScaleTransition(scale: anim, child: child),
+                ),
+                child: Icon(
+                  widget.playing
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  key: ValueKey(widget.playing),
+                  size: widget.size * .5,
+                  color: iconColor,
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1251,9 +1507,10 @@ class _CircleIconButton extends StatelessWidget {
 /// and Devices (moved down here now that play/skip live on the art card
 /// itself and the top bar no longer opens a chooser sheet for them).
 class _SecondaryControlsRow extends ConsumerWidget {
-  const _SecondaryControlsRow({required this.playerState});
+  const _SecondaryControlsRow({required this.playerState, required this.track});
 
   final PlayerUiState playerState;
+  final core.Track track;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -1262,45 +1519,158 @@ class _SecondaryControlsRow extends ConsumerWidget {
     final isShuffling = options?.isShuffling ?? false;
     final repeatMode = options?.repeatMode ?? RepeatMode.off;
     final controller = ref.read(playerControllerProvider.notifier);
+    final liked = ref.watch(
+      localFavoritesProvider.select((f) => f.containsKey(track.id)),
+    );
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: [
-        IconButton(
-          iconSize: 22,
-          icon: Icon(
-            Icons.shuffle_rounded,
-            color: isShuffling ? accent : Colors.white.withValues(alpha: .6),
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(30),
+      tint: .25,
+      shadow: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            _PillButton(
+              icon: Icons.shuffle_rounded,
+              label: 'Shuffle',
+              active: isShuffling,
+              accent: accent,
+              onTap: controller.toggleShuffle,
+            ),
+            _PillButton(
+              icon: repeatMode == RepeatMode.track
+                  ? Icons.repeat_one_rounded
+                  : Icons.repeat_rounded,
+              label: 'Repeat',
+              active: repeatMode != RepeatMode.off,
+              accent: accent,
+              onTap: controller.cycleRepeatMode,
+            ),
+            _PillButton(
+              icon: liked
+                  ? Icons.favorite_rounded
+                  : Icons.favorite_border_rounded,
+              label: liked ? 'Unlike' : 'Like',
+              active: liked,
+              accent: accent,
+              onTap: () =>
+                  ref.read(localFavoritesProvider.notifier).toggle(track),
+            ),
+            _PillButton(
+              icon: Icons.lyrics_rounded,
+              label: 'Lyrics',
+              accent: accent,
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const LyricsScreen())),
+            ),
+            _PillButton(
+              icon: Icons.speaker_group_rounded,
+              label: 'Devices',
+              accent: accent,
+              onTap: () => showDevicesSheet(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Round button inside the glass control pill: squishes on press, and when
+/// [active] glows in the accent colour with a small dot underneath.
+class _PillButton extends StatefulWidget {
+  const _PillButton({
+    required this.icon,
+    required this.label,
+    required this.accent,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color accent;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  State<_PillButton> createState() => _PillButtonState();
+}
+
+class _PillButtonState extends State<_PillButton> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = widget.accent;
+    final active = widget.active;
+    return Semantics(
+      button: true,
+      toggled: active,
+      label: widget.label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          widget.onTap();
+        },
+        child: ExcludeSemantics(
+          child: AnimatedScale(
+            scale: _pressed ? .85 : 1,
+            duration: Duration(milliseconds: _pressed ? 80 : 300),
+            curve: _pressed ? Curves.easeOut : Curves.elasticOut,
+            child: SizedBox(
+              width: 56,
+              height: 52,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: active
+                          ? accent.withValues(alpha: .22)
+                          : Colors.transparent,
+                      boxShadow: [
+                        if (active)
+                          BoxShadow(
+                            color: accent.withValues(alpha: .45),
+                            blurRadius: 14,
+                          ),
+                      ],
+                    ),
+                    child: Icon(
+                      widget.icon,
+                      size: 21,
+                      color: active
+                          ? Color.lerp(accent, Colors.white, .3)
+                          : Colors.white.withValues(alpha: .75),
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    margin: const EdgeInsets.only(top: 2),
+                    width: active ? 4 : 0,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: accent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          onPressed: controller.toggleShuffle,
         ),
-        IconButton(
-          iconSize: 22,
-          icon: Icon(
-            repeatMode == RepeatMode.track
-                ? Icons.repeat_one_rounded
-                : Icons.repeat_rounded,
-            color: repeatMode == RepeatMode.off
-                ? Colors.white.withValues(alpha: .6)
-                : accent,
-          ),
-          onPressed: controller.cycleRepeatMode,
-        ),
-        IconButton(
-          iconSize: 22,
-          icon: const Icon(Icons.graphic_eq_rounded),
-          tooltip: 'Lyrics',
-          onPressed: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const LyricsScreen())),
-        ),
-        IconButton(
-          iconSize: 22,
-          icon: const Icon(Icons.volume_up_rounded),
-          tooltip: 'Devices',
-          onPressed: () => showDevicesSheet(context),
-        ),
-      ],
+      ),
     );
   }
 }

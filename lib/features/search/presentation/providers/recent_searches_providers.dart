@@ -48,5 +48,5 @@ class RecentSearchesController extends Notifier<List<Track>> {
 
 final recentSearchesProvider =
     NotifierProvider<RecentSearchesController, List<Track>>(
-  RecentSearchesController.new,
-);
+      RecentSearchesController.new,
+    );

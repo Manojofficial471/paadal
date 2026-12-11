@@ -29,19 +29,18 @@ class SearchRepository {
       final items = section?['items'] as List<dynamic>?;
       // Spotify's search response can include null entries (e.g. a
       // playlist that was deleted after being indexed) — filter them out.
-      return (items ?? const [])
-          .whereType<Map<String, dynamic>>()
-          .toList(growable: false);
+      return (items ?? const []).whereType<Map<String, dynamic>>().toList(
+        growable: false,
+      );
     }
 
     return SearchResults(
       tracks: itemsOf('tracks').map(Track.fromJson).toList(growable: false),
       albums: itemsOf('albums').map(Album.fromJson).toList(growable: false),
-      artists:
-          itemsOf('artists').map(Artist.fromJson).toList(growable: false),
-      playlists: itemsOf('playlists')
-          .map(Playlist.fromJson)
-          .toList(growable: false),
+      artists: itemsOf('artists').map(Artist.fromJson).toList(growable: false),
+      playlists: itemsOf(
+        'playlists',
+      ).map(Playlist.fromJson).toList(growable: false),
     );
   }
 }

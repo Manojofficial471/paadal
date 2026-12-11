@@ -37,13 +37,14 @@ class HomeSection<T> extends ConsumerWidget {
       children: [
         SectionHeader(title: title),
         SizedBox(
-          height: 210,
+          // Room for the cards plus their soft shadows (a ListView clips).
+          height: 226,
           child: asyncItems.when(
             loading: () => ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: const EdgeInsets.fromLTRB(20, 2, 20, 18),
               itemCount: skeletonCount,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 14),
               itemBuilder: (context, index) => skeletonBuilder(context),
             ),
             error: (error, stackTrace) => ErrorState(
@@ -56,16 +57,15 @@ class HomeSection<T> extends ConsumerWidget {
               }
               return ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.fromLTRB(20, 2, 20, 18),
                 itemCount: items.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                separatorBuilder: (_, _) => const SizedBox(width: 14),
                 itemBuilder: (context, index) {
                   return itemBuilder(context, items[index], index)
                       .animate()
                       .fadeIn(
-                        delay: (baseAnimationDelayMs +
-                                index.clamp(0, 8) * 60)
-                            .ms,
+                        delay:
+                            (baseAnimationDelayMs + index.clamp(0, 8) * 60).ms,
                         duration: 350.ms,
                       )
                       .slideY(begin: 0.15, end: 0, curve: Curves.easeOutCubic);

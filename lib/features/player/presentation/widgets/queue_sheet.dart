@@ -9,6 +9,9 @@ import '../utils/play_track_action.dart';
 Future<void> showQueueSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    // Over the whole app — inside a tab's navigator the floating nav bar
+    // would be drawn on top of the sheet.
+    useRootNavigator: true,
     backgroundColor: AppTheme.surface,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
@@ -77,8 +80,9 @@ class _QueueSheetContent extends ConsumerWidget {
                           Navigator.of(context).pop();
                           playTrackWithFeedback(context, ref, track.uri);
                         },
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 20),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                        ),
                         leading: ClipRRect(
                           borderRadius: BorderRadius.circular(6),
                           child: track.imageUrl != null
@@ -92,8 +96,7 @@ class _QueueSheetContent extends ConsumerWidget {
                                   width: 48,
                                   height: 48,
                                   color: AppTheme.surfaceVariant,
-                                  child:
-                                      const Icon(Icons.music_note_rounded),
+                                  child: const Icon(Icons.music_note_rounded),
                                 ),
                         ),
                         title: Text(

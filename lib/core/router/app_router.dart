@@ -9,6 +9,7 @@ import '../../features/detail/presentation/screens/album_detail_screen.dart';
 import '../../features/detail/presentation/screens/playlist_detail_screen.dart';
 import '../../features/home/presentation/screens/home_screen.dart';
 import '../../features/library/presentation/screens/library_screen.dart';
+import '../../features/profile/presentation/screens/profile_screen.dart';
 import '../../features/search/presentation/screens/search_screen.dart';
 import 'app_shell.dart';
 
@@ -20,6 +21,7 @@ class AppRoutes {
   static const home = '/home';
   static const search = '/search';
   static const library = '/library';
+  static const profile = '/profile';
 
   static String playlist(String id) => '/playlist/$id';
   static String album(String id) => '/album/$id';
@@ -88,6 +90,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: AppRoutes.library,
                 builder: (context, state) => const LibraryScreen(),
+              ),
+            ],
+          ),
+          StatefulShellBranch(
+            routes: [
+              GoRoute(
+                path: AppRoutes.profile,
+                builder: (context, state) => const ProfileScreen(),
               ),
             ],
           ),

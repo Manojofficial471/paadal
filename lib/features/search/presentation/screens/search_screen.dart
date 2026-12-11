@@ -8,7 +8,7 @@ import '../../../../core/models/artist.dart';
 import '../../../../core/models/playlist.dart';
 import '../../../../core/models/track.dart';
 import '../../../../core/router/app_router.dart';
-import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/glass_surface.dart';
 import '../../../../core/widgets/state_placeholders.dart';
 import '../../../player/presentation/utils/play_track_action.dart';
 import '../../../player/presentation/utils/track_actions_sheet.dart';
@@ -56,7 +56,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
     final accent = Theme.of(context).colorScheme.primary;
 
     return Scaffold(
+      // Bottom left to the lists so results scroll under the glass nav bar.
       body: SafeArea(
+        bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -64,10 +66,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
               child: Text(
                 'Search',
-                style: Theme.of(context)
-                    .textTheme
-                    .displayLarge
-                    ?.copyWith(fontSize: 30),
+                style: Theme.of(
+                  context,
+                ).textTheme.displayLarge?.copyWith(fontSize: 30),
               ),
             ).animate().fadeIn(duration: 300.ms),
             Padding(
@@ -75,57 +76,61 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 250),
                 curve: Curves.easeOut,
+                // Accent ring + glow when focused, around a glass capsule.
                 decoration: BoxDecoration(
-                  color: AppTheme.surfaceVariant,
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(22),
                   border: Border.all(
                     color: _isFocused
                         ? accent.withValues(alpha: .8)
-                        : Colors.white.withValues(alpha: .06),
-                    width: _isFocused ? 1.6 : 1,
+                        : Colors.transparent,
+                    width: 1.6,
                   ),
-                  boxShadow: _isFocused
-                      ? [
-                          BoxShadow(
-                            color: accent.withValues(alpha: .18),
-                            blurRadius: 16,
-                            spreadRadius: 1,
-                          ),
-                        ]
-                      : null,
+                  boxShadow: [
+                    if (_isFocused)
+                      BoxShadow(
+                        color: accent.withValues(alpha: .28),
+                        blurRadius: 22,
+                      ),
+                  ],
                 ),
-                child: TextField(
-                  controller: _controller,
-                  focusNode: _focusNode,
-                  textInputAction: TextInputAction.search,
-                  style: const TextStyle(fontSize: 15),
-                  decoration: InputDecoration(
-                    hintText: 'Songs, artists, albums, playlists',
-                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: .45)),
-                    prefixIcon: Icon(
-                      Icons.search_rounded,
-                      color: _isFocused
-                          ? accent
-                          : Colors.white.withValues(alpha: .6),
+                child: GlassSurface(
+                  borderRadius: BorderRadius.circular(20),
+                  tint: .3,
+                  shadow: false,
+                  child: TextField(
+                    controller: _controller,
+                    focusNode: _focusNode,
+                    textInputAction: TextInputAction.search,
+                    style: const TextStyle(fontSize: 15),
+                    decoration: InputDecoration(
+                      hintText: 'Songs, artists, albums, playlists',
+                      hintStyle: TextStyle(
+                        color: Colors.white.withValues(alpha: .45),
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        color: _isFocused
+                            ? accent
+                            : Colors.white.withValues(alpha: .6),
+                      ),
+                      suffixIcon: _controller.text.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 20),
+                              onPressed: () {
+                                _controller.clear();
+                                ref.read(searchQueryProvider.notifier).clear();
+                                setState(() {});
+                              },
+                            ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
                     ),
-                    suffixIcon: _controller.text.isEmpty
-                        ? null
-                        : IconButton(
-                            icon: const Icon(Icons.close_rounded, size: 20),
-                            onPressed: () {
-                              _controller.clear();
-                              ref.read(searchQueryProvider.notifier).clear();
-                              setState(() {});
-                            },
-                          ),
-                    border: InputBorder.none,
-                    contentPadding:
-                        const EdgeInsets.symmetric(vertical: 14),
+                    onChanged: (value) {
+                      ref.read(searchQueryProvider.notifier).onChanged(value);
+                      setState(() {}); // refresh clear-button visibility
+                    },
                   ),
-                  onChanged: (value) {
-                    ref.read(searchQueryProvider.notifier).onChanged(value);
-                    setState(() {}); // refresh clear-button visibility
-                  },
                 ),
               ),
             ),
@@ -235,62 +240,79 @@ class _SlidingTabSelector extends StatelessWidget {
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
 
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: AppTheme.surfaceVariant,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: AnimatedBuilder(
-        animation: controller.animation!,
-        builder: (context, _) {
-          final value = controller.animation!.value;
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final itemWidth = constraints.maxWidth / labels.length;
-              return Stack(
-                children: [
-                  Positioned(
-                    left: itemWidth * value,
-                    width: itemWidth,
-                    top: 0,
-                    bottom: 0,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(11),
+    final onAccent = accent.computeLuminance() > .45
+        ? Colors.black
+        : Colors.white;
+    return GlassSurface(
+      borderRadius: BorderRadius.circular(20),
+      tint: .3,
+      shadow: false,
+      child: Container(
+        height: 42,
+        padding: const EdgeInsets.all(4),
+        child: AnimatedBuilder(
+          animation: controller.animation!,
+          builder: (context, _) {
+            final value = controller.animation!.value;
+            return LayoutBuilder(
+              builder: (context, constraints) {
+                final itemWidth = constraints.maxWidth / labels.length;
+                return Stack(
+                  children: [
+                    Positioned(
+                      left: itemWidth * value,
+                      width: itemWidth,
+                      top: 0,
+                      bottom: 0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color.lerp(accent, Colors.white, .2)!,
+                              accent,
+                            ],
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: accent.withValues(alpha: .5),
+                              blurRadius: 12,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  Row(
-                    children: [
-                      for (var i = 0; i < labels.length; i++)
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => controller.animateTo(i),
-                            child: Center(
-                              child: Text(
-                                labels[i],
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: (value - i).abs() < 0.5
-                                      ? Colors.black
-                                      : Colors.white.withValues(alpha: .65),
+                    Row(
+                      children: [
+                        for (var i = 0; i < labels.length; i++)
+                          Expanded(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () => controller.animateTo(i),
+                              child: Center(
+                                child: Text(
+                                  labels[i],
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: (value - i).abs() < 0.5
+                                        ? onAccent
+                                        : Colors.white.withValues(alpha: .65),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                    ],
-                  ),
-                ],
-              );
-            },
-          );
-        },
+                      ],
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
@@ -333,7 +355,10 @@ class _RecentSearches extends ConsumerWidget {
         ),
         Expanded(
           child: ListView.builder(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: EdgeInsets.only(
+              top: 4,
+              bottom: MediaQuery.paddingOf(context).bottom + 16,
+            ),
             itemCount: recent.length,
             itemBuilder: (context, index) {
               final t = recent[index];
@@ -388,7 +413,10 @@ class _ResultsTab<T> extends ConsumerWidget {
 
     return asyncResults.when(
       loading: () => ListView.builder(
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: EdgeInsets.only(
+          top: 8,
+          bottom: MediaQuery.paddingOf(context).bottom + 16,
+        ),
         itemCount: 8,
         itemBuilder: (context, index) =>
             SearchResultRowSkeleton(isCircleImage: isCircleImage),
@@ -403,26 +431,26 @@ class _ResultsTab<T> extends ConsumerWidget {
           return EmptyState(message: emptyMessage);
         }
         return ListView.builder(
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: EdgeInsets.only(
+            top: 8,
+            bottom: MediaQuery.paddingOf(context).bottom + 16,
+          ),
           itemCount: items.length,
           itemBuilder: (context, index) {
             final row = rowFor(items[index]);
             return SearchResultRow(
-              title: row.title,
-              subtitle: row.subtitle,
-              imageUrl: row.imageUrl,
-              isCircleImage: isCircleImage,
-              placeholderIcon: placeholderIcon,
-              onTap: row.onTap,
-              onLongPress: row.onLongPress,
-              heroTag: row.heroTag,
-              favoriteTrack: row.favoriteTrack,
-            )
-                .animate()
-                .fadeIn(
-                  delay: (index.clamp(0, 10) * 30).ms,
-                  duration: 250.ms,
+                  title: row.title,
+                  subtitle: row.subtitle,
+                  imageUrl: row.imageUrl,
+                  isCircleImage: isCircleImage,
+                  placeholderIcon: placeholderIcon,
+                  onTap: row.onTap,
+                  onLongPress: row.onLongPress,
+                  heroTag: row.heroTag,
+                  favoriteTrack: row.favoriteTrack,
                 )
+                .animate()
+                .fadeIn(delay: (index.clamp(0, 10) * 30).ms, duration: 250.ms)
                 .slideX(begin: 0.05, end: 0, curve: Curves.easeOutCubic);
           },
         );

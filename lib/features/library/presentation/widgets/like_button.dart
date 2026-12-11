@@ -29,8 +29,7 @@ class LikeButton extends ConsumerWidget {
         isFavorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
         color: isFavorite ? accent : Colors.white.withValues(alpha: .7),
       ),
-      onPressed: () =>
-          ref.read(localFavoritesProvider.notifier).toggle(track),
+      onPressed: () => ref.read(localFavoritesProvider.notifier).toggle(track),
     );
   }
 }

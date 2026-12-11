@@ -3,10 +3,12 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/painting.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 import 'package:palette_generator/palette_generator.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:spotify_sdk/models/connection_status.dart';
 import 'package:spotify_sdk/models/image_uri.dart';
 import 'package:spotify_sdk/models/player_state.dart';
 import 'package:spotify_sdk/models/track.dart' as sdk;
@@ -17,7 +19,9 @@ import '../../../../core/theme/app_theme.dart';
 import '../../data/device_repository.dart';
 import '../../data/lyrics_repository.dart';
 import '../../data/notification_audio_handler.dart';
+import '../../data/demo_player_repository.dart';
 import '../../data/player_repository.dart';
+import 'demo_playback_provider.dart';
 import '../../data/queue_repository.dart';
 import '../../domain/lyrics.dart';
 import '../../domain/player_ui_state.dart';
@@ -33,7 +37,10 @@ final paadalAudioHandlerProvider = Provider<PaadalAudioHandler>((ref) {
   );
 });
 
+/// The Spotify App Remote, or — in debug builds with demo playback on —
+/// a simulated stand-in (see [DemoPlayerRepository]).
 final playerRepositoryProvider = Provider<PlayerRepository>((ref) {
+  if (ref.watch(demoPlaybackProvider)) return DemoPlayerRepository();
   return PlayerRepository();
 });
 
@@ -90,6 +97,12 @@ final lyricsProvider = FutureProvider.autoDispose<Lyrics?>((ref) async {
 /// survives navigating between tabs/screens.
 class PlayerController extends Notifier<PlayerUiState> {
   StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<ConnectionStatus>? _connectionSub;
+  AppLifecycleListener? _lifecycle;
+
+  /// Set on dispose; async work (artwork, palette) checks it after each
+  /// await so a late result never touches a disposed controller.
+  bool _disposed = false;
   Timer? _ticker;
   DateTime _lastEventAt = DateTime.now();
   int _basePositionMs = 0;
@@ -97,17 +110,66 @@ class PlayerController extends Notifier<PlayerUiState> {
 
   @override
   PlayerUiState build() {
+    // Switching demo playback on/off swaps the repository: rebuild from a
+    // clean slate and connect to the new one straight away.
+    final repository = ref.watch(playerRepositoryProvider);
+    if (repository is DemoPlayerRepository) Future.microtask(connect);
     final handler = ref.read(paadalAudioHandlerProvider);
     handler.onPlay = () => ref.read(playerRepositoryProvider).resume();
     handler.onPause = () => ref.read(playerRepositoryProvider).pause();
     handler.onSkipNext = skipNext;
     handler.onSkipPrevious = skipPrevious;
     handler.onSeek = seek;
+    // iOS drops the App Remote link whenever the user switches apps (e.g.
+    // to Spotify itself). Coming back: reconnect if needed and re-read
+    // what's playing, so the mini player is never stale or missing.
+    _lifecycle = AppLifecycleListener(onResume: _onAppResumed);
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _stateSub?.cancel();
+      _stateSub = null;
+      _connectionSub?.cancel();
+      _connectionSub = null;
+      _lifecycle?.dispose();
       _ticker?.cancel();
+      _ticker = null;
+      _currentArtworkUri = null;
     });
     return const PlayerUiState.initial();
+  }
+
+  Future<void> _onAppResumed() async {
+    if (state.connectionStatus == PlayerConnectionStatus.connected) {
+      await refreshNowPlaying();
+    } else if (state.connectionStatus != PlayerConnectionStatus.connecting) {
+      await connect();
+    }
+  }
+
+  /// Pulls the current track/position from the Spotify app and applies it.
+  /// Safe to call any time; failures leave the current state alone.
+  Future<void> refreshNowPlaying() async {
+    try {
+      final snapshot = await ref.read(playerRepositoryProvider).getPlayerState();
+      if (snapshot != null && !_disposed) _onPlayerState(snapshot);
+    } catch (_) {
+      // The next subscription event will catch us up.
+    }
+  }
+
+  /// The link to the Spotify app went away: forget the dead subscription so
+  /// the next [connect] (e.g. on resume) builds a fresh one, and drop back
+  /// to idle — keeping the last known track so the UI doesn't flash empty.
+  void _onDisconnected() {
+    _stateSub?.cancel();
+    _stateSub = null;
+    state = PlayerUiState(
+      connectionStatus: PlayerConnectionStatus.idle,
+      playerState: state.playerState,
+      livePosition: state.livePosition,
+      artwork: state.artwork,
+    );
   }
 
   Future<void> connect() async {
@@ -126,6 +188,15 @@ class PlayerController extends Notifier<PlayerUiState> {
         _onPlayerState,
         onError: (_) {},
       );
+      _connectionSub ??= repository.connectionStatusStream.listen(
+        (status) {
+          if (!status.connected) _onDisconnected();
+        },
+        onError: (_) {},
+      );
+      // Show a song that was already playing before Paadal connected —
+      // the subscription alone would wait for the next change.
+      await refreshNowPlaying();
       _ticker ??= Timer.periodic(
         const Duration(milliseconds: 250),
         (_) => _tick(),
@@ -261,7 +332,7 @@ class PlayerController extends Notifier<PlayerUiState> {
     try {
       final bytes = await ref.read(playerRepositoryProvider).getImage(imageUri);
       // Discard if the track moved on again while this was in flight.
-      if (_currentArtworkUri != imageUri.raw) return;
+      if (_disposed || _currentArtworkUri != imageUri.raw) return;
       state = PlayerUiState(
         connectionStatus: state.connectionStatus,
         playerState: state.playerState,
@@ -286,7 +357,7 @@ class PlayerController extends Notifier<PlayerUiState> {
         maximumColorCount: 12,
       );
       // Discard if the track moved on again while this was in flight.
-      if (_currentArtworkUri != artworkUri) return;
+      if (_disposed || _currentArtworkUri != artworkUri) return;
       final color = palette.vibrantColor?.color ??
           palette.dominantColor?.color ??
           palette.mutedColor?.color;

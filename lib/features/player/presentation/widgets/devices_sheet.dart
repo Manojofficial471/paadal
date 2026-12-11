@@ -7,6 +7,9 @@ import '../providers/player_providers.dart';
 Future<void> showDevicesSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
+    // Over the whole app — inside a tab's navigator the floating nav bar
+    // would be drawn on top of the sheet.
+    useRootNavigator: true,
     backgroundColor: AppTheme.surface,
     isScrollControlled: true,
     shape: const RoundedRectangleBorder(
@@ -134,8 +137,9 @@ class _DevicesSheetContent extends ConsumerWidget {
                                   if (context.mounted) {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(
-                                        content:
-                                            Text("Couldn't switch devices."),
+                                        content: Text(
+                                          "Couldn't switch devices.",
+                                        ),
                                       ),
                                     );
                                   }

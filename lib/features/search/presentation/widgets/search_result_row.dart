@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/models/track.dart';
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/widgets/pressable.dart';
 import '../../../../core/widgets/shimmer_box.dart';
 import '../../../library/presentation/widgets/like_button.dart';
 
@@ -41,45 +42,55 @@ class SearchResultRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final borderRadius =
-        isCircleImage ? BorderRadius.circular(_size) : BorderRadius.circular(9);
-    final accent = Theme.of(context).colorScheme.primary;
+    final borderRadius = isCircleImage
+        ? BorderRadius.circular(_size)
+        : BorderRadius.circular(12);
 
-    final image = ClipRRect(
-      borderRadius: borderRadius,
-      child: imageUrl != null
-          ? CachedNetworkImage(
-              imageUrl: imageUrl!,
-              width: _size,
-              height: _size,
-              fit: BoxFit.cover,
-              placeholder: (context, url) =>
-                  ShimmerBox(width: _size, height: _size),
-              errorWidget: (context, url, error) => Container(
+    final image = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: borderRadius,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .4),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: borderRadius,
+        child: imageUrl != null
+            ? CachedNetworkImage(
+                imageUrl: imageUrl!,
+                width: _size,
+                height: _size,
+                fit: BoxFit.cover,
+                placeholder: (context, url) =>
+                    ShimmerBox(width: _size, height: _size),
+                errorWidget: (context, url, error) => Container(
+                  width: _size,
+                  height: _size,
+                  color: AppTheme.surfaceVariant,
+                  child: Icon(placeholderIcon, size: 20),
+                ),
+              )
+            : Container(
                 width: _size,
                 height: _size,
                 color: AppTheme.surfaceVariant,
                 child: Icon(placeholderIcon, size: 20),
               ),
-            )
-          : Container(
-              width: _size,
-              height: _size,
-              color: AppTheme.surfaceVariant,
-              child: Icon(placeholderIcon, size: 20),
-            ),
+      ),
     );
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          borderRadius: BorderRadius.circular(14),
-          splashColor: accent.withValues(alpha: .10),
-          highlightColor: accent.withValues(alpha: .06),
+      child: Pressable(
+        pressedScale: .97,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Material(
+          type: MaterialType.transparency,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
             child: Row(
@@ -141,7 +152,7 @@ class SearchResultRowSkeleton extends StatelessWidget {
           ShimmerBox(
             width: SearchResultRow._size,
             height: SearchResultRow._size,
-            borderRadius: isCircleImage ? SearchResultRow._size : 9,
+            borderRadius: isCircleImage ? SearchResultRow._size : 12,
           ),
           const SizedBox(width: 14),
           Column(

@@ -40,11 +40,13 @@ class SearchQueryNotifier extends Notifier<String> {
   }
 }
 
-final searchQueryProvider =
-    NotifierProvider<SearchQueryNotifier, String>(SearchQueryNotifier.new);
+final searchQueryProvider = NotifierProvider<SearchQueryNotifier, String>(
+  SearchQueryNotifier.new,
+);
 
-final searchResultsProvider =
-    FutureProvider.autoDispose<SearchResults>((ref) async {
+final searchResultsProvider = FutureProvider.autoDispose<SearchResults>((
+  ref,
+) async {
   final query = ref.watch(searchQueryProvider);
   if (query.isEmpty) return SearchResults.empty;
   final repository = ref.watch(searchRepositoryProvider);

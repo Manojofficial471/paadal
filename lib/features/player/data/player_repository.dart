@@ -21,6 +21,11 @@ class PlayerRepository {
 
   Stream<PlayerState> get playerStateStream => SpotifySdk.subscribePlayerState();
 
+  /// One-off snapshot of what the Spotify app is playing right now. The
+  /// subscription above only fires on *changes*, so this is what makes an
+  /// already-playing song show up immediately after connecting.
+  Future<PlayerState?> getPlayerState() => SpotifySdk.getPlayerState();
+
   Stream<ConnectionStatus> get connectionStatusStream =>
       SpotifySdk.subscribeConnectionStatus();
 

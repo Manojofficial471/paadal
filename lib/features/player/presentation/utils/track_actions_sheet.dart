@@ -15,6 +15,9 @@ Future<void> showTrackActionsSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
+    // Over the whole app — inside a tab's navigator the floating nav bar
+    // would be drawn on top of the sheet.
+    useRootNavigator: true,
     backgroundColor: AppTheme.surface,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -70,8 +73,9 @@ Future<void> showTrackActionsSheet(
                 if (context.mounted) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content:
-                          Text(e.toString().replaceFirst('Exception: ', '')),
+                      content: Text(
+                        e.toString().replaceFirst('Exception: ', ''),
+                      ),
                     ),
                   );
                 }

@@ -17,19 +17,27 @@ class KenBurnsBackground extends StatefulWidget {
 
 class _KenBurnsBackgroundState extends State<KenBurnsBackground>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 18),
-  )..repeat(reverse: true);
+  // Created in initState, not lazily: with no artwork, build() never
+  // touches the controller, so a lazy one was first created inside
+  // dispose() — on a deactivated element — which throws.
+  late final AnimationController _controller;
+  late final Animation<double> _scale;
+  late final Animation<Alignment> _alignment;
 
-  late final Animation<double> _scale = Tween(begin: 1.0, end: 1.2).animate(
-    CurvedAnimation(parent: _controller, curve: Curves.easeInOut),
-  );
-
-  late final Animation<Alignment> _alignment = AlignmentTween(
-    begin: Alignment.topLeft,
-    end: Alignment.bottomRight,
-  ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 18),
+    )..repeat(reverse: true);
+    final curve = CurvedAnimation(parent: _controller, curve: Curves.easeInOut);
+    _scale = Tween(begin: 1.0, end: 1.2).animate(curve);
+    _alignment = AlignmentTween(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+    ).animate(curve);
+  }
 
   @override
   void dispose() {

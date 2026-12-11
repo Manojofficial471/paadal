@@ -37,5 +37,5 @@ class LocalFavoritesController extends Notifier<Map<String, Track>> {
 
 final localFavoritesProvider =
     NotifierProvider<LocalFavoritesController, Map<String, Track>>(
-  LocalFavoritesController.new,
-);
+      LocalFavoritesController.new,
+    );

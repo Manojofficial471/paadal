@@ -18,11 +18,11 @@ class LibraryPageState {
   });
 
   const LibraryPageState.initial()
-      : tracks = const [],
-        isLoadingInitial = true,
-        isLoadingMore = false,
-        hasMore = true,
-        error = null;
+    : tracks = const [],
+      isLoadingInitial = true,
+      isLoadingMore = false,
+      hasMore = true,
+      error = null;
 
   final List<Track> tracks;
   final bool isLoadingInitial;
@@ -82,10 +82,9 @@ class LibraryController extends AutoDisposeNotifier<LibraryPageState> {
       error: null,
     );
     try {
-      final page = await ref.read(libraryRepositoryProvider).getLikedSongs(
-            limit: _pageSize,
-            offset: state.tracks.length,
-          );
+      final page = await ref
+          .read(libraryRepositoryProvider)
+          .getLikedSongs(limit: _pageSize, offset: state.tracks.length);
       final merged = [...state.tracks, ...page.tracks];
       state = LibraryPageState(
         tracks: merged,
@@ -110,5 +109,5 @@ class LibraryController extends AutoDisposeNotifier<LibraryPageState> {
 
 final libraryControllerProvider =
     NotifierProvider.autoDispose<LibraryController, LibraryPageState>(
-  LibraryController.new,
-);
+      LibraryController.new,
+    );

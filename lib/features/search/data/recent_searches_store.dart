@@ -22,8 +22,7 @@ class RecentSearchesStore {
   Future<void> save(List<Track> tracks) async {
     final prefs = await SharedPreferences.getInstance();
     final trimmed = tracks.take(_maxEntries).toList();
-    final encoded =
-        jsonEncode(trimmed.map((t) => t.toLocalJson()).toList());
+    final encoded = jsonEncode(trimmed.map((t) => t.toLocalJson()).toList());
     await prefs.setString(_prefsKey, encoded);
   }
 }

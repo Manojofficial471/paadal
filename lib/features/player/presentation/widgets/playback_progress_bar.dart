@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/utils/duration_formatter.dart';
 
-/// Slider-based progress bar. While the user is dragging, the displayed
-/// position tracks the drag instead of the live playback position — it
-/// only calls [onSeekEnd] once they release.
+/// Glowing accent scrubber. Drag (or tap) anywhere on the track to seek:
+/// while dragging the thumb swells, the track thickens, and a time bubble
+/// floats above the finger. The displayed position follows the drag and
+/// [onSeekEnd] fires once on release.
 class PlaybackProgressBar extends StatefulWidget {
   const PlaybackProgressBar({
     super.key,
@@ -21,52 +23,211 @@ class PlaybackProgressBar extends StatefulWidget {
 }
 
 class _PlaybackProgressBarState extends State<PlaybackProgressBar> {
-  double? _dragValue;
+  static const _hitHeight = 36.0; // generous vertical touch target
+  static const _horizontalPad = 16.0;
+
+  /// 0..1 while the user is scrubbing, else null.
+  double? _drag;
+
+  bool get _enabled => widget.duration.inMilliseconds > 0;
+
+  double _fractionAt(double dx, double width) =>
+      ((dx - _horizontalPad) / (width - _horizontalPad * 2)).clamp(0.0, 1.0);
+
+  void _start(double dx, double width) {
+    if (!_enabled) return;
+    HapticFeedback.selectionClick();
+    setState(() => _drag = _fractionAt(dx, width));
+  }
+
+  void _update(double dx, double width) {
+    if (_drag == null) return;
+    setState(() => _drag = _fractionAt(dx, width));
+  }
+
+  void _end() {
+    final f = _drag;
+    if (f == null) return;
+    HapticFeedback.lightImpact();
+    widget.onSeekEnd(
+      Duration(milliseconds: (f * widget.duration.inMilliseconds).round()),
+    );
+    setState(() => _drag = null);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
     final durationMs = widget.duration.inMilliseconds;
-    final maxMs = durationMs > 0 ? durationMs.toDouble() : 1.0;
-    final currentValue =
-        _dragValue ?? widget.position.inMilliseconds.clamp(0, maxMs).toDouble();
-    final displayPosition = _dragValue != null
-        ? Duration(milliseconds: _dragValue!.round())
-        : widget.position;
+    final live = durationMs > 0
+        ? (widget.position.inMilliseconds / durationMs).clamp(0.0, 1.0)
+        : 0.0;
+    final fraction = _drag ?? live;
+    final dragging = _drag != null;
+    final shownMs = (fraction * durationMs).round();
 
     return Column(
       children: [
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 3,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-          ),
-          child: Slider(
-            value: currentValue.clamp(0, maxMs),
-            max: maxMs,
-            onChanged: durationMs > 0
-                ? (value) => setState(() => _dragValue = value)
-                : null,
-            onChangeEnd: durationMs > 0
-                ? (value) {
-                    widget.onSeekEnd(Duration(milliseconds: value.round()));
-                    setState(() => _dragValue = null);
-                  }
-                : null,
-          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            final trackWidth = width - _horizontalPad * 2;
+            final thumbX = _horizontalPad + trackWidth * fraction;
+
+            return Semantics(
+              slider: true,
+              label: 'Playback position',
+              value: formatTrackDuration(shownMs),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (d) => _start(d.localPosition.dx, width),
+                onHorizontalDragUpdate: (d) =>
+                    _update(d.localPosition.dx, width),
+                onHorizontalDragEnd: (_) => _end(),
+                onHorizontalDragCancel: () => setState(() => _drag = null),
+                onTapDown: (d) => _start(d.localPosition.dx, width),
+                onTapUp: (_) => _end(),
+                onTapCancel: () => setState(() => _drag = null),
+                child: SizedBox(
+                  height: _hitHeight,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      // Track background.
+                      Positioned(
+                        left: _horizontalPad,
+                        right: _horizontalPad,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: dragging ? 7 : 4,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: .14),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                      ),
+                      // Played portion, glowing.
+                      Positioned(
+                        left: _horizontalPad,
+                        width: trackWidth * fraction,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          height: dragging ? 7 : 4,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(4),
+                            gradient: LinearGradient(
+                              colors: [
+                                accent.withValues(alpha: .7),
+                                Color.lerp(accent, Colors.white, .3)!,
+                              ],
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: accent.withValues(alpha: .6),
+                                blurRadius: dragging ? 14 : 8,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      // Thumb.
+                      Positioned(
+                        left: thumbX - 11,
+                        child: AnimatedScale(
+                          scale: dragging ? 1.35 : .7,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOutBack,
+                          child: Container(
+                            width: 22,
+                            height: 22,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Colors.white,
+                              border: Border.all(color: accent, width: 3),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: accent.withValues(alpha: .8),
+                                  blurRadius: 12,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      // Floating time bubble while scrubbing.
+                      Positioned(
+                        left: (thumbX - 32).clamp(0.0, width - 64),
+                        bottom: _hitHeight - 2,
+                        child: IgnorePointer(
+                          child: AnimatedOpacity(
+                            opacity: dragging ? 1 : 0,
+                            duration: const Duration(milliseconds: 150),
+                            child: AnimatedSlide(
+                              offset: Offset(0, dragging ? 0 : .3),
+                              duration: const Duration(milliseconds: 180),
+                              curve: Curves.easeOut,
+                              child: Container(
+                                width: 64,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: accent,
+                                  borderRadius: BorderRadius.circular(12),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: accent.withValues(alpha: .5),
+                                      blurRadius: 12,
+                                    ),
+                                  ],
+                                ),
+                                child: Text(
+                                  formatTrackDuration(shownMs),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                    color: accent.computeLuminance() > .45
+                                        ? Colors.black87
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.symmetric(horizontal: _horizontalPad),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                formatTrackDuration(displayPosition.inMilliseconds),
-                style: Theme.of(context).textTheme.bodySmall,
+                formatTrackDuration(shownMs),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: dragging ? accent : null,
+                ),
               ),
               Text(
-                formatTrackDuration(widget.duration.inMilliseconds),
-                style: Theme.of(context).textTheme.bodySmall,
+                // Remaining time while scrubbing, total otherwise.
+                dragging
+                    ? '-${formatTrackDuration(durationMs - shownMs)}'
+                    : formatTrackDuration(durationMs),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ],
           ),
